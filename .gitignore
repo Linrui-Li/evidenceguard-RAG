@@ -31,3 +31,6 @@ storage/
 *.safetensors
 *.gguf
 *.pt
+
+# Generated files
+extracted_images/

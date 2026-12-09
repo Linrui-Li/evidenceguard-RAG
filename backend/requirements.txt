@@ -31,6 +31,7 @@ httptools==0.9.0
 httpx==0.28.1
 huggingface_hub==1.33.0
 idna==3.20
+iniconfig==2.3.1
 Jinja2==3.1.6
 joblib==1.6.0
 jsonref==1.1.0
@@ -59,11 +60,14 @@ openpyxl==3.1.5
 opentelemetry-api==1.45.2
 packaging==26.3
 pandas==3.1.1
+pgvector==0.5.1
 pillow==13.0.0
 pluggy==1.7.0
 polyfactory==3.5.0
 protobuf==7.36.2
 psutil==7.2.2
+psycopg==3.3.9
+psycopg-binary==3.3.9
 pyclipper==1.4.0
 pydantic==2.14.3
 pydantic-settings==2.16.3
@@ -74,6 +78,7 @@ pymupdf==2.1
 pymupdf4llm==2.1
 pymupdf_layout==2.1
 pypdfium2==5.15.2
+pytest==9.2.0
 python-dateutil==4.0.0
 python-docx==1.2.0
 python-dotenv==1.2.4
@@ -96,6 +101,7 @@ shapely==2.2.0
 shellingham==1.5.4
 six==1.17.0
 soupsieve==4.1.1
+SQLAlchemy==2.1.10
 starlette==1.10.0
 sympy==1.14.0
 tabulate==0.10.0

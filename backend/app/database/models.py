@@ -7,14 +7,24 @@ from sqlalchemy import (
     Integer,
     ForeignKey,
     DateTime,
+    Computed,
+    Index,
     func,
 )
-
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import (
+    ARRAY,
+    JSONB,
+    TSVECTOR,
+)
+from sqlalchemy.orm import (
+    Mapped,
+    mapped_column,
+    relationship,
+)
 from pgvector.sqlalchemy import Vector
 
 from .connection import Base
+
 
 class Document(Base):
     """Store document-level information."""
@@ -53,10 +63,19 @@ class Document(Base):
         cascade="all, delete-orphan",
     )
 
+
 class Chunk(Base):
-    """Store document chunks and their embeddings."""
+    """Store document chunks, embeddings and search vectors."""
 
     __tablename__ = "chunks"
+
+    __table_args__ = (
+        Index(
+            "ix_chunks_search_vector",
+            "search_vector",
+            postgresql_using="gin",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         primary_key=True,
@@ -64,7 +83,10 @@ class Chunk(Base):
     )
 
     document_id: Mapped[UUID] = mapped_column(
-        ForeignKey("documents.id", ondelete="CASCADE"),
+        ForeignKey(
+            "documents.id",
+            ondelete="CASCADE",
+        ),
         nullable=False,
         index=True,
     )
@@ -93,6 +115,15 @@ class Chunk(Base):
 
     embedding: Mapped[list[float]] = mapped_column(
         Vector(1024),
+        nullable=False,
+    )
+
+    search_vector: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('simple'::regconfig, content)",
+            persisted=True,
+        ),
         nullable=False,
     )
 

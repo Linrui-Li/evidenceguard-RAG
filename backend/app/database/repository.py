@@ -1,18 +1,42 @@
+import re
 from uuid import UUID
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import select, func, literal_column
 from sqlalchemy.orm import Session, contains_eager
 from .models import Document, Chunk
 from ..rag.chunker import DocumentChunk
 
-
 EMBEDDING_DIMENSION = 1024
+MAX_KEYWORD_TERMS = 32
 VALID_DOCUMENT_STATUSES = {
     "pending",
     "processing",
     "completed",
     "failed",
 }
+
+STOP_WORDS = frozenset({
+    "a", "an", "the",
+    "is", "am", "are", "was", "were",
+    "be", "been", "being",
+    "do", "does", "did",
+    "have", "has", "had",
+    "can", "could", "would", "should",
+    "will", "shall", "may", "might",
+    "i", "me", "my", "you", "your",
+    "we", "our", "they", "their",
+    "he", "she", "it", "its",
+    "what", "which", "who", "whom",
+    "when", "where", "why", "how",
+    "many", "much",
+    "of", "in", "on", "at", "to",
+    "for", "from", "with", "by",
+    "and", "or",
+    "please", "tell", "get",
+})
+
+SEARCH_CONFIG = literal_column("'simple'::regconfig")
+
 
 class DocumentRepository:
     """Manage document records in the database."""
@@ -24,7 +48,9 @@ class DocumentRepository:
     def _validate_status(status: str) -> None:
         """Validate the document processing status."""
         if status not in VALID_DOCUMENT_STATUSES:
-            raise ValueError(f"Invalid document status: {status}")
+            raise ValueError(
+                f"Invalid document status: {status}"
+            )
 
     def create_document(
         self,
@@ -92,7 +118,7 @@ class DocumentRepository:
 
 
 class ChunkRepository:
-    """Manage document chunks and vector retrieval."""
+    """Manage document chunks and retrieval operations."""
 
     def __init__(self, session: Session):
         self.session = session
@@ -138,6 +164,68 @@ class ChunkRepository:
             raise ValueError(
                 "Query embedding cannot be a zero vector"
             )
+
+    @staticmethod
+    def _validate_top_k(top_k: int) -> None:
+        """Validate the requested number of results."""
+
+        if isinstance(top_k, bool) or not isinstance(top_k, int):
+            raise ValueError("top_k must be an integer")
+
+        if top_k <= 0:
+            raise ValueError("top_k must be positive")
+
+    @staticmethod
+    def _extract_keywords(query: str) -> list[str]:
+        """Extract unique search terms from a natural language query."""
+
+        tokens = re.findall(
+            r"[^\W_]+(?:[-_][^\W_]+)*",
+            query.lower(),
+        )
+
+        keywords = [
+            token
+            for token in tokens
+            if token not in STOP_WORDS
+        ]
+
+        # Preserve meaningful searches containing only stop words.
+        if not keywords:
+            keywords = tokens
+
+        # Remove duplicates while preserving the original order.
+        return list(
+            dict.fromkeys(keywords)
+        )[:MAX_KEYWORD_TERMS]
+
+    @staticmethod
+    def _build_search_statement(
+        score,
+        document_id: UUID | None = None,
+    ):
+        """Build a shared query for completed document chunks."""
+
+        statement = (
+            select(Chunk, score)
+            .join(
+                Document,
+                Chunk.document_id == Document.id,
+            )
+            .options(
+                contains_eager(Chunk.document)
+            )
+            .where(
+                Document.status == "completed"
+            )
+        )
+
+        if document_id is not None:
+            statement = statement.where(
+                Chunk.document_id == document_id
+            )
+
+        return statement
 
     def save_chunks(
         self,
@@ -190,34 +278,88 @@ class ChunkRepository:
         top_k: int = 3,
         document_id: UUID | None = None,
     ) -> list[tuple[Chunk, float]]:
-        """Retrieve completed document chunks using cosine similarity."""
-        if top_k <= 0:
-            raise ValueError("top_k must be positive")
+        """Retrieve chunks using cosine similarity."""
+
+        self._validate_top_k(top_k)
         self._validate_query_embedding(query_embedding)
         distance = Chunk.embedding.cosine_distance(
             query_embedding.tolist()
         )
         similarity = (1 - distance).label("similarity")
-        statement = (
-            select(Chunk, similarity)
-            .join(
-                Document,
-                Chunk.document_id == Document.id,
-            )
-            .options(
-                contains_eager(Chunk.document)
-            )
-            .where(
-                Document.status == "completed"
-            )
+
+        statement = self._build_search_statement(
+            score=similarity,
+            document_id=document_id,
         )
-        if document_id is not None:
-            statement = statement.where(
-                Chunk.document_id == document_id
-            )
+
         statement = statement.order_by(
-            distance.asc()
+            distance.asc(),
+            Chunk.id.asc(),
         ).limit(top_k)
+
+        rows = self.session.execute(statement).all()
+
+        return [
+            (chunk, float(score))
+            for chunk, score in rows
+        ]
+
+    def search_keyword_chunks(
+        self,
+        query: str,
+        top_k: int = 20,
+        document_id: UUID | None = None,
+    ) -> list[tuple[Chunk, float]]:
+        """Retrieve chunks using PostgreSQL full-text search."""
+
+        self._validate_top_k(top_k)
+
+        if not query.strip():
+            raise ValueError("Query cannot be empty")
+
+        keywords = self._extract_keywords(query)
+
+        if not keywords:
+            return []
+
+        # Convert each keyword into a safe plain-text tsquery.
+        ts_query = func.plainto_tsquery(
+            SEARCH_CONFIG,
+            keywords[0],
+        )
+
+        # Combine individual keyword queries using tsquery OR.
+        for keyword in keywords[1:]:
+            keyword_query = func.plainto_tsquery(
+                SEARCH_CONFIG,
+                keyword,
+            )
+
+            ts_query = ts_query.op("||")(keyword_query)
+
+        # Calculate full-text relevance.
+        keyword_score = func.ts_rank_cd(
+            Chunk.search_vector,
+            ts_query,
+        ).label("keyword_score")
+
+        statement = self._build_search_statement(
+            score=keyword_score,
+            document_id=document_id,
+        )
+
+        statement = (
+            statement
+            .where(
+                Chunk.search_vector.bool_op("@@")(ts_query)
+            )
+            .order_by(
+                keyword_score.desc(),
+                Chunk.id.asc(),
+            )
+            .limit(top_k)
+        )
+
         rows = self.session.execute(statement).all()
         return [
             (chunk, float(score))

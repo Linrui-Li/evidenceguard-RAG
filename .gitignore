@@ -34,3 +34,6 @@ storage/
 
 # Generated files
 extracted_images/
+
+# User-uploaded documents
+/uploads/

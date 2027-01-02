@@ -211,13 +211,7 @@
 }
 
 .citation-card__content table {
-  font-size: 11px;
-}
-
-.citation-card__content th,
-.citation-card__content td {
-  min-width: 70px;
-  padding: 6px 8px;
+  font-size: 12px;
 }
 
 /* =========================================================

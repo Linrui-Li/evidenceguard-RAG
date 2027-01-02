@@ -51,16 +51,19 @@
 
 .chat-welcome {
   display: flex;
-  flex: 1;
+  flex: 0 0 auto;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: var(--space-lg);
   width: 100%;
   max-width: 560px;
   margin: auto;
   padding: var(--space-xl) 0;
   text-align: center;
+}
+
+.chat-welcome > * {
+  flex-shrink: 0;
 }
 
 .chat-welcome__icon {
@@ -496,5 +499,36 @@
 
   .chat-message__bubble {
     max-width: 85%;
+  }
+}
+
+/* Compact layout for short browser windows. */
+
+@media (max-height: 800px) {
+  .chat-welcome {
+    gap: var(--space-md);
+    padding: var(--space-md) 0;
+  }
+
+  .chat-welcome__icon {
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-lg);
+  }
+
+  .chat-welcome h2 {
+    font-size: 22px;
+  }
+
+  .chat-welcome__examples {
+    margin-top: var(--space-xs);
+  }
+
+  .chat-example {
+    padding: 8px 12px;
+  }
+
+  .chat-input-area {
+    padding: var(--space-md);
   }
 }
